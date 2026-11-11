@@ -1,0 +1,5 @@
+.git
+.gitlab-ci.yml
+*.zip
+bin
+coverage.out

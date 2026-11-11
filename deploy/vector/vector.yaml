@@ -1,0 +1,32 @@
+# Data-plane prototype: bytes in -> one Kafka record per JSON line, unchanged.
+# Each collector POSTs a newline-separated batch. Kafka receives one record PER tag.
+# Vector HTTP sources will augment their internal event with metadata,
+# but raw_message encodes ONLY the original raw body/message.
+data_dir: /var/lib/vector
+
+sources:
+  plc_input:
+    type: http_server
+    address: "0.0.0.0:8080"
+    method: POST
+    path: "/"
+    strict_path: true
+    framing:
+      method: newline_delimited
+    decoding:
+      codec: bytes
+
+sinks:
+  kafka_readings:
+    type: kafka
+    inputs: [plc_input]
+    bootstrap_servers: "${KAFKA_BOOTSTRAP_SERVERS}"
+    topic: "plc.raw.readings"
+    encoding:
+      codec: raw_message
+    acknowledgements:
+      enabled: true
+    buffer:
+      type: disk
+      max_size: 536870912
+      when_full: block

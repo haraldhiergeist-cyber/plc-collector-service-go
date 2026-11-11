@@ -1,0 +1,15 @@
+{
+  "source": "plc-simulator-1",
+  "connectionString": "s7://192.0.2.10?controller-type=S7_300&cotp.remote-rack=0&cotp.remote-slot=2",
+  "pollInterval": "100ms",
+  "readTimeout": "2s",
+  "vectorURL": "http://vector-local.industrial.svc.cluster.local:8080/",
+  "vectorFallbackURL": "http://vector-fallback.industrial.svc.cluster.local:8080/",
+  "httpListen": ":8081",
+  "pendingCycles": 256,
+  "tags": [
+    {"name": "temperature", "address": "%DB90.DBW0:INT", "javaDataType": "Integer"},
+    {"name": "pressure", "address": "%DB90.DBW2:INT", "javaDataType": "Integer"},
+    {"name": "level", "address": "%DB90.DBW4:INT", "javaDataType": "Integer"}
+  ]
+}

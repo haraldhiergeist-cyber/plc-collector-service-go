@@ -1,0 +1,105 @@
+# plc-collector-go (sharvester) — initial prototype
+
+One PLC connection per container, Go + Apache PLC4Go, with Vector as the Kafka gateway.
+
+**No existing Quarkus project is changed.** The Java collector remains the reference producer.
+This is a prototype delivered for import into the *private* GitLab; it has not been pushed to GitHub or GitLab.
+
+## Existing Kafka contract — DO NOT CHANGE
+
+Taken from `industrial-data-quarkus-platform/industrial-data-platform-contracts` on branch `main`:
+
+```java
+public record PlcReadingEvent(
+    String source,
+    String tagName,
+    String address,
+    String dataType,
+    String valueAsString,
+    Instant timestamp,
+    Quality quality
+) {}
+```
+
+`Quality`: `GOOD`, `BAD`, `UNCERTAIN`. Topic: **`plc.raw.readings`**. Existing Java service
+publishes *one event per tag* via Jackson `ObjectMapperSerializer` and `plc-readings-out`.
+The new Go collector creates the same seven JSON keys and one event per tag.
+One HTTP POST can carry multiple newline-delimited JSON objects; Vector turns each line into
+**one Kafka message** with `raw_message`. No array wrapping, no extra Vector fields.
+
+### Compatibility checks still required
+
+1. Capture actual Kafka messages from the Java collector and compare JSON types and timestamps;
+   `Instant` serialization configuration must be measured, not inferred from the Java record.
+2. Verify `dataType` (`rawValue.getClass().getSimpleName()` in Java) per PLC4X tag type.
+   Optional `javaDataType` in each tag allows matching the old mapping after measurement.
+   The existing Java unit test verifies `Integer` for its **synthetic** Java integer value 23; this is not proof of how a real PLC4J S7 `INT` is returned.
+3. Verify Kafka record key and headers on the live Java producer. This initial Vector
+   configuration emits an unset key; change only after inspecting the current producer.
+4. Verify S7 tag syntax and connection settings on a test PLC, including S7-300/400 PDU limits.
+5. Run an end-to-end test against Kafka + Quarkus persistence/query consumers; do not
+   change the consumers to compensate for differences in the new producer.
+
+## Run
+
+Requires **Go 1.27+** and access to download the PLC4Go source corresponding to Apache PLC4X **v1.0.0**.
+Because PLC4Go is a submodule in a monorepo, `go.mod` pins the **v1.0.0 source commit** as a Go pseudo-version (`v0.0.0-20260903214111-ea229918f5d0`) rather than the root `v1.0.0` tag. This must still be verified with `go mod tidy` in a networked Go 1.27 environment.
+The development container used to prepare this archive had Go 1.23 and no network access;
+**the full PLC4Go build was not runnable there**. Core protocol-independent tests were tested separately.
+
+```bash
+go mod tidy    # generates go.sum (commit it to GitLab)
+go test ./...
+go run ./cmd/plc-collector -config configs/collector.example.json
+```
+
+Adjust the example PLC IP, controller rack/slot, and Vector endpoints before running.
+The example `192.0.2.10` is documentation-only, not a real PLC.
+
+For Vector (after setting Kafka broker env and a persistent data_dir):
+
+```bash
+export KAFKA_BOOTSTRAP_SERVERS='kafka:9092'
+vector validate deploy/vector/vector.yaml
+vector --config deploy/vector/vector.yaml
+```
+
+The Vector source accepts HTTP POST to `/` (port 8080). Each line of a POST body is a
+complete JSON event. The Kafka sink publishes **each raw line** to `plc.raw.readings`.
+The sink uses a disk buffer and downstream acknowledgements. In Kubernetes, mount
+`/var/lib/vector` on persistent node-local storage or an appropriate persistent volume.
+
+## Architecture
+
+```
+PLC ──PLC4Go──> collector pod ──HTTP NDJSON batch──> Vector node agent
+                                                     │
+                                                     └─ Kafka (one record per tag)
+                                                       ├─ plc-persist-service → PostgreSQL
+                                                       └─ plc-query-service → Redis/REST/WebSocket/UI
+```
+
+The collector has a bounded in-memory queue (`pendingCycles`) between polling and sending.
+Read/publish failures are logged. Primary Vector is used first, fallback Vector is attempted
+only on primary error, and a failed batch is retried with backoff. An ambiguous HTTP outcome
+may cause duplicate Kafka events (at-least-once). A prolonged outage can fill the queue:
+newly sampled cycles are then dropped and logged, rather than blocking SPS reads.
+A collector or node crash can lose in-flight queued events. This is intentional for the first
+prototype; it is *not* an exactly-once/historian system.
+
+The health endpoints are `GET /healthz` (process alive) and `GET /readyz` (last PLC poll worked).
+The process never performs write requests to the PLC.
+
+## Next development milestones
+
+- Golden-file tests using real Java-produced Kafka payloads and exact Message key behavior.
+- Integration tests against a Siemens S7 simulator/real test controller.
+- Characterization of PLC4Go float/array value formatting and PLC4J compatibility.
+- Vector DaemonSet with local and fallback Services + restricted NetworkPolicies.
+- Go Kubernetes operator and `PLCConnection` CRD once the standalone collector is verified.
+
+## Security
+
+This prototype uses HTTP on the cluster network (no TLS/auth). Do not expose Vector's port via
+Ingress, LoadBalancer or public networks. Add NetworkPolicies, mTLS or token-based authentication
+before carrying sensitive plant data. Treat connection strings as credentials if they contain secrets.

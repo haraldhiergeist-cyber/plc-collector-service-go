@@ -1,0 +1,23 @@
+stages:
+  - verify
+  - build
+
+# MVP: no image push or automatic deployment until expressly enabled.
+# The first local build should run 'go mod tidy' and commit go.sum.
+go-test:
+  stage: verify
+  image: golang:1.27-alpine
+  script:
+    - go mod tidy
+    - go test ./...
+
+go-build:
+  stage: build
+  image: golang:1.27-alpine
+  script:
+    - go mod tidy
+    - CGO_ENABLED=0 go build -trimpath -o plc-collector ./cmd/plc-collector
+  artifacts:
+    paths:
+      - plc-collector
+    expire_in: 7 days
