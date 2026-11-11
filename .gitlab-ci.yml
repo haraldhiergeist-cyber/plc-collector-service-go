@@ -2,6 +2,14 @@ default:
   tags:
     - kubernetes
 
+variables:
+  GOFLAGS: "-p=1"
+  GOMAXPROCS: "2"
+  KUBERNETES_MEMORY_REQUEST: "2Gi"
+  KUBERNETES_MEMORY_LIMIT: "6Gi"
+  KUBERNETES_CPU_REQUEST: "1"
+  KUBERNETES_CPU_LIMIT: "2"
+
 stages:
   - verify
   - build
