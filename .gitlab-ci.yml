@@ -38,36 +38,52 @@ go-build:
     expire_in: 7 days
 
 
+
 publish-harbor:
   stage: publish
-  image: golang:1.27-alpine
-  variables:
-    KUBERNETES_MEMORY_REQUEST: "2Gi"
-    KUBERNETES_MEMORY_LIMIT: "8Gi"
-    GOGC: "25"
-    GOMEMLIMIT: "6GiB"
-    CGO_ENABLED: "0"
+  image:
+    name: gcr.io/go-containerregistry/crane:debug
+    entrypoint: [""]
 
-  before_script:
-    - apk add --no-cache curl ca-certificates tar
-    - curl -fsSL https://github.com/ko-build/ko/releases/download/v0.19.1/ko_0.19.1_Linux_x86_64.tar.gz -o /tmp/ko.tar.gz
-    - echo "635ac6ea3fd376c935fee597fbb29ab2c2449f49ef1655085fe3aa9c25fed7a5  /tmp/ko.tar.gz" | sha256sum -c -
-    - tar -xzf /tmp/ko.tar.gz -C /usr/local/bin ko
-    - chmod +x /usr/local/bin/ko
+  needs:
+    - job: go-build
+      artifacts: true
 
   script:
-    - export KO_DOCKER_REPO="${HARBOR_HOST}/${HARBOR_PROJECT}/plc-collector"
-    - export KO_DEFAULTBASEIMAGE="gcr.io/distroless/static-debian12:nonroot"
-    - printf '%s' "$HARBOR_PASSWORD" | ko login "$HARBOR_HOST" --username "$HARBOR_USER" --password-stdin
-    - go mod tidy
-    - ko build --bare --tags "$CI_COMMIT_SHORT_SHA" --image-refs image-refs.txt ./cmd/plc-collector
-    - cat image-refs.txt
+    - |
+      set -eu
 
-  artifacts:
-    paths:
-      - image-refs.txt
-    expire_in: 30 days
+      : "${HARBOR_HOST:?HARBOR_HOST fehlt}"
+      : "${HARBOR_PROJECT:?HARBOR_PROJECT fehlt}"
+      : "${HARBOR_USERNAME:?HARBOR_USERNAME fehlt}"
+      : "${HARBOR_PASSWORD:?HARBOR_PASSWORD fehlt}"
+
+      # Zugangsdaten für Harbor
+      export DOCKER_CONFIG="$(mktemp -d)"
+      umask 077
+      AUTH="$(printf '%s:%s' "$HARBOR_USERNAME" "$HARBOR_PASSWORD" | base64 | tr -d '\n')"
+      printf '{"auths":{"%s":{"auth":"%s"}}}\n' \
+        "$HARBOR_HOST" "$AUTH" > "$DOCKER_CONFIG/config.json"
+
+      # Bereits kompiliertes Binary verwenden
+      test -f plc-collector
+      tar -cf layer.tar plc-collector
+
+      IMAGE="${HARBOR_HOST}/${HARBOR_PROJECT}/plc-collector:${CI_COMMIT_SHORT_SHA}"
+
+      crane append \
+        --platform linux/amd64 \
+        --base gcr.io/distroless/static-debian12:nonroot \
+        --new_layer layer.tar \
+        --new_tag "$IMAGE"
+
+      crane mutate "$IMAGE" \
+        --entrypoint=/plc-collector \
+        --tag "$IMAGE"
+
+      echo "Image veröffentlicht: $IMAGE"
 
   rules:
     - if: '$CI_COMMIT_BRANCH == "main"'
+
 
