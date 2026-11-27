@@ -2,7 +2,8 @@
 stages:
   - verify
   - build
-
+  - publish
+  
 default:
   tags:
     - kubernetes
@@ -35,3 +36,38 @@ go-build:
     paths:
       - plc-collector
     expire_in: 7 days
+
+
+publish-harbor:
+  stage: publish
+  image: golang:1.27-alpine
+  variables:
+    KUBERNETES_MEMORY_REQUEST: "2Gi"
+    KUBERNETES_MEMORY_LIMIT: "8Gi"
+    GOGC: "25"
+    GOMEMLIMIT: "6GiB"
+    CGO_ENABLED: "0"
+
+  before_script:
+    - apk add --no-cache curl ca-certificates tar
+    - curl -fsSL https://github.com/ko-build/ko/releases/download/v0.19.1/ko_0.19.1_Linux_x86_64.tar.gz -o /tmp/ko.tar.gz
+    - echo "635ac6ea3fd376c935fee597fbb29ab2c2449f49ef1655085fe3aa9c25fed7a5  /tmp/ko.tar.gz" | sha256sum -c -
+    - tar -xzf /tmp/ko.tar.gz -C /usr/local/bin ko
+    - chmod +x /usr/local/bin/ko
+
+  script:
+    - export KO_DOCKER_REPO="${HARBOR_HOST}/${HARBOR_PROJECT}/plc-collector"
+    - export KO_DEFAULTBASEIMAGE="gcr.io/distroless/static-debian12:nonroot"
+    - printf '%s' "$HARBOR_PASSWORD" | ko login "$HARBOR_HOST" --username "$HARBOR_USER" --password-stdin
+    - go mod tidy
+    - ko build --bare --tags "$CI_COMMIT_SHORT_SHA" --image-refs image-refs.txt ./cmd/plc-collector
+    - cat image-refs.txt
+
+  artifacts:
+    paths:
+      - image-refs.txt
+    expire_in: 30 days
+
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main"'
+
