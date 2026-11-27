@@ -11,6 +11,8 @@ default:
 variables:
   GOFLAGS: "-p=1"
   GOMAXPROCS: "2"
+  GOMODCACHE: "$CI_PROJECT_DIR/.cache/gomod"
+  GOCACHE: "$CI_PROJECT_DIR/.cache/gobuild"
 
 go-test:
   stage: verify
@@ -22,16 +24,24 @@ go-test:
 go-build:
   stage: build
   image: golang:1.27-alpine
+
   variables:
     KUBERNETES_MEMORY_REQUEST: "2Gi"
     KUBERNETES_MEMORY_LIMIT: "8Gi"
     GOGC: "25"
     GOMEMLIMIT: "6GiB"
+
+  cache:
+    key: "go-1.27-build-v1"
+    paths:
+      - .cache/gomod/
+      - .cache/gobuild/
+    policy: pull-push
+
   script:
     - go mod tidy
-    - echo "Tatsaechliches Container-Speicherlimit:"
-    - cat /sys/fs/cgroup/memory.max 2>/dev/null || cat /sys/fs/cgroup/memory/memory.limit_in_bytes
     - CGO_ENABLED=0 go build -trimpath -o plc-collector ./cmd/plc-collector
+
   artifacts:
     paths:
       - plc-collector
