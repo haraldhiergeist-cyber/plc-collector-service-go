@@ -5,10 +5,10 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
-	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -24,29 +24,16 @@ func main() {
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	cfg, err := config.Load(*file)
 	if err != nil {
-		log.Error("configuration invalid", "error", err)
+		log.Error("configuration invalid", "path", *file, "error", err)
+		os.Exit(1)
+	}
+	listener, err := net.Listen("tcp", cfg.HTTPListen)
+	if err != nil {
+		log.Error("cannot listen on httpListen", "address", cfg.HTTPListen, "error", err)
 		os.Exit(1)
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-
-	var ready atomic.Bool
-	mux := http.NewServeMux()
-	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok\n")) })
-	mux.HandleFunc("/readyz", func(w http.ResponseWriter, _ *http.Request) {
-		if !ready.Load() {
-			http.Error(w, "PLC unavailable", http.StatusServiceUnavailable)
-			return
-		}
-		_, _ = w.Write([]byte("ready\n"))
-	})
-	httpSrv := &http.Server{Addr: cfg.HTTPListen, Handler: mux, ReadHeaderTimeout: 3 * time.Second}
-	go func() {
-		if err := httpSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Error("health server failed", "error", err)
-			cancel()
-		}
-	}()
 
 	reader := plcreader.New(cfg.ConnectionString)
 	defer func() {
@@ -54,11 +41,20 @@ func main() {
 			log.Warn("close PLC reader", "error", err)
 		}
 	}()
+	probes := newProbeServer(reader.Status)
+	httpSrv := &http.Server{Handler: probes.handler(), ReadHeaderTimeout: 3 * time.Second}
+	go func() {
+		if err := httpSrv.Serve(listener); err != nil && err != http.ErrServerClosed {
+			log.Error("health server failed", "error", err)
+			cancel()
+		}
+	}()
+
 	sender := transport.NewSender(cfg.VectorURL, cfg.VectorFallbackURL)
 	log.Info("collector starting", "source", cfg.Source, "tag_count", len(cfg.Tags), "poll_interval", cfg.PollInterval)
 	w := worker.Worker{
 		Config: cfg, Reader: reader, Publisher: sender, Log: log,
-		OnPoll: func(ok bool) { ready.Store(ok) },
+		OnReady: probes.markReady,
 	}
 	w.Run(ctx)
 	stopCtx, stopCancel := context.WithTimeout(context.Background(), 3*time.Second)

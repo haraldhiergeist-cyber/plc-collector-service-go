@@ -25,7 +25,7 @@ type Worker struct {
 	Reader    Reader
 	Publisher Publisher
 	Log       *slog.Logger
-	OnPoll    func(success bool)
+	OnReady   func()
 }
 
 func (w Worker) Run(ctx context.Context) {
@@ -37,9 +37,6 @@ func (w Worker) Run(ctx context.Context) {
 		readCtx, cancel := context.WithTimeout(ctx, w.Config.ReadDuration())
 		readings, err := w.Reader.Read(readCtx, w.Config.Tags)
 		cancel()
-		if w.OnPoll != nil {
-			w.OnPoll(err == nil)
-		}
 		if err != nil {
 			w.Log.Warn("PLC read failed", "error", err)
 			return
@@ -59,6 +56,9 @@ func (w Worker) Run(ctx context.Context) {
 		}
 	}
 
+	if w.OnReady != nil {
+		w.OnReady()
+	}
 	poll() // initial read at startup
 	ticker := time.NewTicker(w.Config.PollDuration())
 	defer ticker.Stop()

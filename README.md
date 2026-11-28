@@ -87,7 +87,16 @@ newly sampled cycles are then dropped and logged, rather than blocking SPS reads
 A collector or node crash can lose in-flight queued events. This is intentional for the first
 prototype; it is *not* an exactly-once/historian system.
 
-The health endpoints are `GET /healthz` (process alive) and `GET /readyz` (last PLC poll worked).
+| Endpoint | Response |
+| --- | --- |
+| `GET /healthz` | Kubernetes liveness. Returns HTTP 200 while the process serves requests. |
+| `GET /readyz` | Kubernetes readiness. Returns HTTP 503 during initialization and HTTP 200 after configuration validation and worker setup, before the first PLC poll. |
+| `GET /status` | PLC connection status. Always returns HTTP 200 with JSON fields `state`, `connected`, and `lastError` when an error is available. |
+
+`state` is `CONNECTING` before the first connection or during a retry, `CONNECTED`
+after a successful connection, and `DISCONNECTED` after a failed attempt, a detected
+connection loss, or closure. The last error remains visible during retries and is cleared
+on successful connection. PLC, Vector, and Kafka availability do not affect either probe.
 The process never performs write requests to the PLC.
 
 ## Next development milestones

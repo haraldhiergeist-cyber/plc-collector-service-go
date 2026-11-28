@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	plc4go "github.com/apache/plc4x/plc4go/pkg/api"
@@ -20,9 +21,31 @@ import (
 // Reader keeps one long-lived connection to one PLC and reconnects after errors.
 // PLC4Go 1.0.0 GetConnection(ctx, URL) connects before returning.
 type Reader struct {
-	manager    plc4go.PlcDriverManager
+	manager plc4go.PlcDriverManager
+	url     string
+
+	// Read and Close own the connection lifecycle. Status only reads the
+	// published snapshot, so it can respond while the driver is blocked.
+	ioMu       sync.Mutex
 	connection plc4go.PlcConnection
-	url        string
+	closed     bool
+	statusMu   sync.RWMutex
+	state      ConnectionState
+	lastError  string
+}
+
+type ConnectionState string
+
+const (
+	Connecting   ConnectionState = "CONNECTING"
+	Connected    ConnectionState = "CONNECTED"
+	Disconnected ConnectionState = "DISCONNECTED"
+)
+
+type ConnectionStatus struct {
+	State     ConnectionState `json:"state"`
+	Connected bool            `json:"connected"`
+	LastError string          `json:"lastError,omitempty"`
 }
 
 func New(connectionString string) *Reader {
@@ -31,37 +54,75 @@ func New(connectionString string) *Reader {
 	drivers.RegisterModbusTcpDriver(manager)
 	drivers.RegisterEipDriver(manager)
 	drivers.RegisterLogixDriver(manager)
-	return &Reader{manager: manager, url: connectionString}
+	return &Reader{manager: manager, url: connectionString, state: Connecting}
 }
 
-func (r *Reader) Connected() bool { return r.connection != nil && r.connection.IsConnected() }
+func (r *Reader) Status() ConnectionStatus {
+	r.statusMu.RLock()
+	defer r.statusMu.RUnlock()
+	return ConnectionStatus{State: r.state, Connected: r.state == Connected, LastError: r.lastError}
+}
+
+func (r *Reader) setStatus(state ConnectionState, err error) {
+	r.statusMu.Lock()
+	defer r.statusMu.Unlock()
+	r.state = state
+	if err != nil {
+		r.lastError = err.Error()
+	} else if state == Connected {
+		r.lastError = ""
+	}
+}
 
 func (r *Reader) connect(ctx context.Context) error {
-	if r.Connected() {
-		return nil
+	if r.connection != nil {
+		if r.connection.IsConnected() {
+			return nil
+		}
+		r.drop(errors.New("PLC connection lost"))
 	}
-	r.drop()
+	r.setStatus(Connecting, nil)
 	connection, err := r.manager.GetConnection(ctx, r.url)
 	if err != nil {
-		return fmt.Errorf("connect: %w", err)
+		err = fmt.Errorf("connect: %w", err)
+		r.setStatus(Disconnected, err)
+		return err
 	}
 	r.connection = connection
+	r.setStatus(Connected, nil)
 	return nil
 }
 
-func (r *Reader) drop() {
+func (r *Reader) drop(err error) error {
+	r.setStatus(Disconnected, err)
 	if r.connection != nil {
-		_ = r.connection.Close()
+		connection := r.connection
 		r.connection = nil
+		return connection.Close()
 	}
+	return nil
 }
 
 func (r *Reader) Close() error {
-	r.drop()
-	return r.manager.Close()
+	r.ioMu.Lock()
+	defer r.ioMu.Unlock()
+	if r.closed {
+		return nil
+	}
+	r.closed = true
+	err := errors.Join(r.drop(nil), r.manager.Close())
+	if err != nil {
+		r.setStatus(Disconnected, err)
+	}
+	return err
 }
 
 func (r *Reader) Read(ctx context.Context, tags []config.Tag) ([]contract.Reading, error) {
+	r.ioMu.Lock()
+	defer r.ioMu.Unlock()
+	if r.closed {
+		return nil, errors.New("PLC reader is closed")
+	}
 	if err := r.connect(ctx); err != nil {
 		return nil, err
 	}
@@ -77,26 +138,31 @@ func (r *Reader) Read(ctx context.Context, tags []config.Tag) ([]contract.Readin
 	var result model.PlcReadRequestResult
 	select {
 	case <-ctx.Done():
-		r.drop()
+		_ = r.drop(ctx.Err())
 		return nil, ctx.Err()
 	case value, ok := <-resultCh:
 		if !ok {
-			r.drop()
-			return nil, errors.New("PLC read channel closed")
+			err := errors.New("PLC read channel closed")
+			_ = r.drop(err)
+			return nil, err
 		}
 		result = value
 	}
-	if result == nil || result.GetErr() != nil {
-		r.drop()
-		if result == nil {
-			return nil, errors.New("PLC read result is nil")
-		}
-		return nil, fmt.Errorf("PLC read: %w", result.GetErr())
+	if result == nil {
+		err := errors.New("PLC read result is nil")
+		_ = r.drop(err)
+		return nil, err
+	}
+	if err := result.GetErr(); err != nil {
+		err = fmt.Errorf("PLC read: %w", err)
+		_ = r.drop(err)
+		return nil, err
 	}
 	response := result.GetResponse()
 	if response == nil {
-		r.drop()
-		return nil, errors.New("PLC response is nil")
+		err := errors.New("PLC response is nil")
+		_ = r.drop(err)
+		return nil, err
 	}
 
 	readings := make([]contract.Reading, 0, len(tags))

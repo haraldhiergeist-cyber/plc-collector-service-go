@@ -97,3 +97,20 @@ publish-harbor:
     - if: '$CI_COMMIT_BRANCH == "main"'
 
 
+
+go-race:
+  stage: verify
+  image: golang:1.27-alpine
+  variables:
+    KUBERNETES_MEMORY_REQUEST: "2Gi"
+    KUBERNETES_MEMORY_LIMIT: "8Gi"
+    GOGC: "25"
+    GOMEMLIMIT: "6GiB"
+    CGO_ENABLED: "1"
+  before_script:
+    - apk add --no-cache gcc musl-dev
+  script:
+    - go test -race -count=1 ./internal/worker ./internal/plcreader
+  rules:
+    - when: manual
+      allow_failure: true
