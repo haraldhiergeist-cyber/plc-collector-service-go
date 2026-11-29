@@ -81,13 +81,10 @@ publish-harbor:
 
       IMAGE="${HARBOR_HOST}/${HARBOR_PROJECT}/plc-collector:${CI_COMMIT_SHORT_SHA}"
 
-      crane append \
+      crane mutate \
+        gcr.io/distroless/static-debian12:nonroot \
         --platform linux/amd64 \
-        --base gcr.io/distroless/static-debian12:nonroot \
-        --new_layer layer.tar \
-        --new_tag "$IMAGE"
-
-      crane mutate "$IMAGE" \
+        --append layer.tar \
         --entrypoint=/plc-collector \
         --tag "$IMAGE"
 
