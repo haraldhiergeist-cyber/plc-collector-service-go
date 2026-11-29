@@ -13,3 +13,5 @@ require (
 	golang.org/x/sys v0.47.0 // indirect
 	golang.org/x/text v0.41.0 // indirect
 )
+
+replace github.com/apache/plc4x/plc4go => github.com/haraldhiergeist-cyber/plc4x/plc4go v0.0.0-20261128184014-059f93be02d2
