@@ -38,7 +38,7 @@ go-build:
       - .cache/gobuild/
     policy: pull-push
 
-    script:
+  script:
     - |
       echo "=== Kubernetes Memory Limit ==="
       if [ -f /sys/fs/cgroup/memory.max ]; then
@@ -99,8 +99,6 @@ publish-harbor:
 
   rules:
     - if: '$CI_COMMIT_BRANCH == "main"'
-
-
 
 go-race:
   stage: verify
