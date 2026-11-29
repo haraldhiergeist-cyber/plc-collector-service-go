@@ -44,7 +44,7 @@ go-build:
       - .cache/gobuild/
     policy: pull-push
 
-    script:
+  script:
     - git ls-remote https://github.com/haraldhiergeist-cyber/plc4x.git HEAD
     - go mod download
     - CGO_ENABLED=0 go build -mod=readonly -trimpath -o plc-collector ./cmd/plc-collector
