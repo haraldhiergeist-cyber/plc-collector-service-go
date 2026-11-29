@@ -38,7 +38,16 @@ go-build:
       - .cache/gobuild/
     policy: pull-push
 
-  script:
+    script:
+    - |
+      echo "=== Kubernetes Memory Limit ==="
+      if [ -f /sys/fs/cgroup/memory.max ]; then
+        cat /sys/fs/cgroup/memory.max
+      elif [ -f /sys/fs/cgroup/memory/memory.limit_in_bytes ]; then
+        cat /sys/fs/cgroup/memory/memory.limit_in_bytes
+      fi
+      echo "=== Go Version ==="
+      go version
     - go mod tidy
     - CGO_ENABLED=0 go build -trimpath -o plc-collector ./cmd/plc-collector
 
@@ -46,8 +55,6 @@ go-build:
     paths:
       - plc-collector
     expire_in: 7 days
-
-
 
 publish-harbor:
   stage: publish
