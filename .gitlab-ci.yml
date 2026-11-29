@@ -13,6 +13,7 @@ variables:
   GOMAXPROCS: "2"
   GOMODCACHE: "$CI_PROJECT_DIR/.cache/gomod"
   GOCACHE: "$CI_PROJECT_DIR/.cache/gobuild"
+  GONOSUMDB: "github.com/haraldhiergeist-cyber/plc4x/plc4go"
 
 go-test:
   stage: verify
@@ -43,18 +44,10 @@ go-build:
       - .cache/gobuild/
     policy: pull-push
 
-  script:
-    - |
-      echo "=== Kubernetes Memory Limit ==="
-      if [ -f /sys/fs/cgroup/memory.max ]; then
-        cat /sys/fs/cgroup/memory.max
-      elif [ -f /sys/fs/cgroup/memory/memory.limit_in_bytes ]; then
-        cat /sys/fs/cgroup/memory/memory.limit_in_bytes
-      fi
-      echo "=== Go Version ==="
-      go version
-    - go mod tidy
-    - CGO_ENABLED=0 go build -trimpath -o plc-collector ./cmd/plc-collector
+    script:
+    - git ls-remote https://github.com/haraldhiergeist-cyber/plc4x.git HEAD
+    - go mod download
+    - CGO_ENABLED=0 go build -mod=readonly -trimpath -o plc-collector ./cmd/plc-collector
 
   artifacts:
     paths:
