@@ -2,13 +2,21 @@ package plcreader
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"maps"
 	"sync"
 	"testing"
 	"time"
 
 	plc4go "github.com/apache/plc4x/plc4go/pkg/api"
 	"github.com/apache/plc4x/plc4go/pkg/api/model"
+	"github.com/apache/plc4x/plc4go/pkg/api/values"
+	spimodel "github.com/apache/plc4x/plc4go/spi/model"
+	spivalues "github.com/apache/plc4x/plc4go/spi/values"
+
+	"github.com/haraldhiergeist-cyber/plc-collector-go/internal/config"
+	"github.com/haraldhiergeist-cyber/plc-collector-go/internal/contract"
 )
 
 type testManager struct {
@@ -24,8 +32,9 @@ func (testManager) Close() error { return nil }
 
 type testConnection struct {
 	plc4go.PlcConnection
-	closed  bool
-	results <-chan model.PlcReadRequestResult
+	closed    bool
+	results   <-chan model.PlcReadRequestResult
+	addresses map[string]string
 }
 
 func (c *testConnection) IsConnected() bool { return !c.closed }
@@ -36,12 +45,18 @@ func (c *testConnection) Close() error {
 }
 
 func (c *testConnection) ReadRequestBuilder() model.PlcReadRequestBuilder {
-	return testReadBuilder{results: c.results}
+	return testReadBuilder{results: c.results, addresses: c.addresses}
 }
 
 type testReadBuilder struct {
 	model.PlcReadRequestBuilder
-	results <-chan model.PlcReadRequestResult
+	results   <-chan model.PlcReadRequestResult
+	addresses map[string]string
+}
+
+func (b testReadBuilder) AddTagAddress(name, address string) model.PlcReadRequestBuilder {
+	b.addresses[name] = address
+	return b
 }
 
 func (b testReadBuilder) Build() (model.PlcReadRequest, error) {
@@ -63,6 +78,120 @@ func (testReadSuccess) GetErr() error { return nil }
 
 func (testReadSuccess) GetResponse() model.PlcReadResponse {
 	return struct{ model.PlcReadResponse }{}
+}
+
+func TestDecodeValue(t *testing.T) {
+	timestamp := time.Date(2026, 1, 2, 3, 4, 5, 6000000, time.UTC)
+	list := spivalues.NewPlcList([]values.PlcValue{spivalues.NewPlcINT(1), spivalues.NewPlcINT(2)})
+	structure := spivalues.NewPlcStruct(map[string]values.PlcValue{"state": spivalues.NewPlcBOOL(true)})
+	raw := spivalues.NewPlcRawByteArray([]byte{42})
+
+	for _, tc := range []struct {
+		name     string
+		input    values.PlcValue
+		dataType string
+		value    string
+		wantNil  bool
+	}{
+		{name: "nil", dataType: "UNKNOWN", wantNil: true},
+		{name: "PLC4Go NULL", input: spivalues.NewPlcNULL(), dataType: "UNKNOWN", value: "NULL"},
+		{name: "BOOL", input: spivalues.NewPlcBOOL(false), dataType: "Boolean", value: "false"},
+		{name: "SINT", input: spivalues.NewPlcSINT(-12), dataType: "Byte", value: "-12"},
+		{name: "INT", input: spivalues.NewPlcINT(-1234), dataType: "Short", value: "-1234"},
+		{name: "DINT", input: spivalues.NewPlcDINT(123456), dataType: "Integer", value: "123456"},
+		{name: "LINT", input: spivalues.NewPlcLINT(-12345678910), dataType: "Long", value: "-12345678910"},
+		{name: "USINT", input: spivalues.NewPlcUSINT(255), dataType: "Short", value: "255"},
+		{name: "UINT", input: spivalues.NewPlcUINT(65535), dataType: "Integer", value: "65535"},
+		{name: "UDINT", input: spivalues.NewPlcUDINT(4294967295), dataType: "Long", value: "4294967295"},
+		{name: "ULINT", input: spivalues.NewPlcULINT(18446744073709551615), dataType: "BigInteger", value: "18446744073709551615"},
+		{name: "REAL", input: spivalues.NewPlcREAL(23.75), dataType: "Float", value: "23.75"},
+		{name: "LREAL", input: spivalues.NewPlcLREAL(42), dataType: "Double", value: "42.0"},
+		{name: "WORD", input: spivalues.NewPlcWORD(3), dataType: "Boolean", value: "true"},
+		{name: "STRING", input: spivalues.NewPlcSTRING(""), dataType: "String", value: ""},
+		{name: "WSTRING", input: spivalues.NewPlcWSTRING("Grüße"), dataType: "String", value: "Grüße"},
+		{name: "TIME", input: spivalues.NewPlcTIME(time.Second), dataType: "String", value: "PT1S"},
+		{name: "TIME_OF_DAY", input: spivalues.NewPlcTIME_OF_DAY(timestamp), dataType: "Time", value: time.Date(0, 0, 0, 3, 4, 5, 6000000, time.UTC).Format(time.RFC3339Nano)},
+		{name: "DATE_AND_TIME", input: spivalues.NewPlcDATE_AND_TIME(timestamp), dataType: "Instant", value: "2026-01-02T03:04:05.006Z"},
+		{name: "raw bytes", input: raw, dataType: "UNKNOWN", value: raw.String()},
+		{name: "list", input: list, dataType: "UNKNOWN", value: list.String()},
+		{name: "single item list", input: spivalues.NewPlcList([]values.PlcValue{spivalues.NewPlcINT(-1234)}), dataType: "Short", value: "-1234"},
+		{name: "struct", input: structure, dataType: "String", value: structure.GetString()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dataType, value := decodeValue(tc.input)
+			if dataType != tc.dataType {
+				t.Errorf("dataType = %q, want %q", dataType, tc.dataType)
+			}
+			if tc.wantNil {
+				if value != nil {
+					t.Errorf("value = %q, want nil", *value)
+				}
+			} else if value == nil {
+				t.Errorf("value = nil, want %q", tc.value)
+			} else if *value != tc.value {
+				t.Errorf("value = %q, want %q", *value, tc.value)
+			}
+		})
+	}
+}
+
+func TestReaderMapsS7TagsToJSON(t *testing.T) {
+	tags := []config.Tag{
+		{Name: "setpoint", Address: "%DB90.DBW0:INT"},
+		{Name: "enabled", Address: "%DB90.DBX2.0:BOOL"},
+		{Name: "temperature", Address: "%DB90.DBD4:REAL"},
+	}
+	response := spimodel.NewDefaultPlcReadResponse(nil, map[string]model.PlcResponseCode{
+		"temperature": model.PlcResponseCode_OK,
+		"setpoint":    model.PlcResponseCode_OK,
+		"enabled":     model.PlcResponseCode_OK,
+	}, map[string]values.PlcValue{
+		"temperature": spivalues.NewPlcREAL(23.75),
+		"setpoint":    spivalues.NewPlcINT(-1234),
+		"enabled":     spivalues.NewPlcBOOL(true),
+	})
+	results := make(chan model.PlcReadRequestResult, 1)
+	results <- spimodel.NewDefaultPlcReadRequestResult(nil, response, nil)
+	connection := &testConnection{results: results, addresses: make(map[string]string)}
+	reader := &Reader{manager: testManager{connect: func(context.Context, string) (plc4go.PlcConnection, error) {
+		return connection, nil
+	}}}
+	t.Cleanup(func() { _ = reader.Close() })
+
+	readings, err := reader.Read(t.Context(), tags)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantAddresses := map[string]string{
+		"setpoint": "%DB90.DBW0:INT", "enabled": "%DB90.DBX2.0:BOOL", "temperature": "%DB90.DBD4:REAL",
+	}
+	if !maps.Equal(connection.addresses, wantAddresses) {
+		t.Errorf("requested tags = %v, want %v", connection.addresses, wantAddresses)
+	}
+
+	want := []map[string]string{
+		{"tagName": "setpoint", "address": "%DB90.DBW0:INT", "dataType": "Short", "valueAsString": "-1234"},
+		{"tagName": "enabled", "address": "%DB90.DBX2.0:BOOL", "dataType": "Boolean", "valueAsString": "true"},
+		{"tagName": "temperature", "address": "%DB90.DBD4:REAL", "dataType": "Float", "valueAsString": "23.75"},
+	}
+	if len(readings) != len(want) {
+		t.Fatalf("read %d tags, want %d", len(readings), len(want))
+	}
+	for i, reading := range readings {
+		encoded, err := json.Marshal(contract.FromReading("s7-test", reading, time.Time{}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got map[string]string
+		if err := json.Unmarshal(encoded, &got); err != nil {
+			t.Fatal(err)
+		}
+		for field, value := range want[i] {
+			if got[field] != value {
+				t.Errorf("event %d %s = %q, want %q", i, field, got[field], value)
+			}
+		}
+	}
 }
 
 func TestReaderConnectionLifecycle(t *testing.T) {

@@ -187,35 +187,44 @@ func decodeValue(v values.PlcValue) (string, *string) {
 		return "UNKNOWN", nil
 	}
 	var dataType, value string
-	switch {
-	case v.IsBool():
+	switch v.GetPlcValueType() {
+	case values.BOOL, values.BYTE, values.WORD, values.DWORD, values.LWORD:
+		// Keep the existing least-significant-bit representation for bit strings.
 		dataType, value = "Boolean", strconv.FormatBool(v.GetBool())
-	case v.IsInt8():
+	case values.SINT:
 		dataType, value = "Byte", strconv.FormatInt(int64(v.GetInt8()), 10)
-	case v.IsInt16():
+	case values.INT:
 		dataType, value = "Short", strconv.FormatInt(int64(v.GetInt16()), 10)
-	case v.IsInt32():
+	case values.DINT:
 		dataType, value = "Integer", strconv.FormatInt(int64(v.GetInt32()), 10)
-	case v.IsInt64():
+	case values.LINT:
 		dataType, value = "Long", strconv.FormatInt(v.GetInt64(), 10)
-	case v.IsUint8():
+	case values.USINT:
 		dataType, value = "Short", strconv.FormatUint(uint64(v.GetUint8()), 10)
-	case v.IsUint16():
+	case values.UINT:
 		dataType, value = "Integer", strconv.FormatUint(uint64(v.GetUint16()), 10)
-	case v.IsUint32():
+	case values.UDINT:
 		dataType, value = "Long", strconv.FormatUint(uint64(v.GetUint32()), 10)
-	case v.IsUint64():
+	case values.ULINT:
 		dataType, value = "BigInteger", strconv.FormatUint(v.GetUint64(), 10)
-	case v.IsFloat32():
+	case values.REAL:
 		dataType, value = "Float", formatJavaFloat(float64(v.GetFloat32()), 32)
-	case v.IsFloat64():
+	case values.LREAL:
 		dataType, value = "Double", formatJavaFloat(v.GetFloat64(), 64)
-	case v.IsString():
+	case values.CHAR, values.WCHAR, values.STRING, values.WSTRING, values.TIME, values.LTIME, values.Struct:
 		dataType, value = "String", v.GetString()
-	case v.IsTime():
+	case values.TIME_OF_DAY, values.LTIME_OF_DAY:
 		dataType, value = "Time", v.GetTime().Format(time.RFC3339Nano)
-	case v.IsDateTime():
+	case values.DATE_AND_TIME, values.DATE_AND_LTIME:
 		dataType, value = "Instant", v.GetDateTime().Format(time.RFC3339Nano)
+	case values.List:
+		// PLC4Go exposes single-item lists through the scalar getters.
+		if v.GetLength() == 1 {
+			if itemType, itemValue := decodeValue(v.GetIndex(0)); itemType != "UNKNOWN" {
+				return itemType, itemValue
+			}
+		}
+		fallthrough
 	default:
 		// Complex values and arrays need captured Java golden fixtures before parity is guaranteed.
 		dataType, value = "UNKNOWN", v.String()
