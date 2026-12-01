@@ -3,6 +3,8 @@ package worker
 import (
 	"context"
 	"log/slog"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/haraldhiergeist-cyber/plc-collector-go/internal/config"
@@ -15,6 +17,7 @@ type Reader interface {
 
 type Publisher interface {
 	Send(context.Context, []contract.Event) error
+	SendHeartbeat(context.Context, contract.Heartbeat) error
 }
 
 // Polling never waits for HTTP: a bounded queue isolates PLC reads from Vector.
@@ -29,30 +32,50 @@ type Worker struct {
 }
 
 func (w Worker) Run(ctx context.Context) {
-	pending := make(chan []contract.Event, w.Config.PendingCycles)
-	go w.forward(ctx, pending)
-	defer close(pending)
+	queue := &readingQueue{
+		tags:    make(map[string]*tagState, len(w.Config.Tags)),
+		pending: make(chan []sample, w.Config.PendingCycles),
+	}
+	var workers sync.WaitGroup
+	workers.Go(func() { w.forward(ctx, queue) })
+	defer workers.Wait()
+
+	var status atomic.Pointer[pollStatus]
+	if w.Config.Heartbeat.Enabled {
+		w.startHeartbeat(ctx, &workers, &status)
+	}
+	var lastSuccessfulPoll time.Time
+	var overflows, droppedEvents uint64
 
 	poll := func() {
 		readCtx, cancel := context.WithTimeout(ctx, w.Config.ReadDuration())
 		readings, err := w.Reader.Read(readCtx, w.Config.Tags)
 		cancel()
+		if ctx.Err() != nil {
+			return
+		}
+		at := time.Now().UTC()
 		if err != nil {
 			w.Log.Warn("PLC read failed", "error", err)
-			return
+			readings = make([]contract.Reading, 0, len(w.Config.Tags))
+			for _, tag := range w.Config.Tags {
+				readings = append(readings, contract.Reading{
+					Name: tag.Name, Address: tag.Address, DataType: tag.JavaDataType, Quality: contract.QualityBad,
+				})
+			}
+		} else {
+			lastSuccessfulPoll = at
 		}
-		events := make([]contract.Event, 0, len(readings))
-		for _, reading := range readings {
-			// This timestamp reflects event mapping, matching the old Java mapper.
-			events = append(events, contract.FromReading(w.Config.Source, reading, time.Now()))
+		if w.Config.Heartbeat.Enabled {
+			status.Store(&pollStatus{connected: err == nil, lastSuccessfulPoll: lastSuccessfulPoll})
 		}
-		if len(events) == 0 {
-			return
-		}
-		select {
-		case pending <- events:
-		default:
-			w.Log.Error("publisher queue full: poll cycle discarded", "events", len(events))
+		if lost, full := queue.offer(w.Config, readings, at); full {
+			overflows++
+			droppedEvents += uint64(lost)
+			if lost > 0 {
+				w.Log.Error("publisher queue full: measurement events dropped",
+					"events", lost, "dropped_events_total", droppedEvents, "queue_overflows_total", overflows)
+			}
 		}
 	}
 
@@ -72,20 +95,25 @@ func (w Worker) Run(ctx context.Context) {
 	}
 }
 
-func (w Worker) forward(ctx context.Context, pending <-chan []contract.Event) {
+func (w Worker) forward(ctx context.Context, queue *readingQueue) {
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case events, ok := <-pending:
-			if !ok {
-				return
+		case batch := <-queue.pending:
+			events := make([]contract.Event, 0, len(batch))
+			for _, current := range batch {
+				events = append(events, current.event)
 			}
 			delay := 200 * time.Millisecond
 			for {
 				if err := w.Publisher.Send(ctx, events); err == nil {
+					queue.acknowledge(batch)
 					break
 				} else {
+					if ctx.Err() != nil {
+						return
+					}
 					w.Log.Warn("publish failed; retrying batch", "error", err, "events", len(events))
 				}
 				timer := time.NewTimer(delay)

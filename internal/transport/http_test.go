@@ -3,6 +3,7 @@ package transport
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -57,5 +58,28 @@ func TestFallback(t *testing.T) {
 	err := NewSender(failed.URL, fallback.URL).Send(context.Background(), []contract.Event{contract.FromReading("s", contract.Reading{Name: "t", Value: &v}, time.Now())})
 	if err != nil || !seen {
 		t.Fatalf("fallback failed: %v", err)
+	}
+}
+
+func TestHeartbeatUsesTheSameNDJSONEndpoint(t *testing.T) {
+	at := time.Date(2026, 11, 30, 10, 0, 5, 0, time.UTC)
+	heartbeat := contract.Heartbeat{
+		EventType: "heartbeat", Source: "plc-go-smoke", InstanceID: "instance", Sequence: 3, Timestamp: at,
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+		}
+		want := `{"eventType":"heartbeat","source":"plc-go-smoke","instanceId":"instance","sequence":3,"timestamp":"2026-11-30T10:00:05Z","plcConnected":false,"lastSuccessfulPoll":null}` + "\n"
+		if r.Method != http.MethodPost || r.URL.Path != "/" ||
+			r.Header.Get("Content-Type") != "text/plain; charset=utf-8" || string(body) != want {
+			t.Errorf("wrong heartbeat request: %s %s %q", r.Method, r.URL, body)
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	if err := NewSender(srv.URL, "").SendHeartbeat(t.Context(), heartbeat); err == nil {
+		t.Fatal("HTTP 503 must be returned to the heartbeat worker")
 	}
 }

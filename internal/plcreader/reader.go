@@ -169,15 +169,19 @@ func (r *Reader) Read(ctx context.Context, tags []config.Tag) ([]contract.Readin
 	for _, tag := range tags {
 		code := response.GetResponseCode(tag.Name)
 		if code != model.PlcResponseCode_OK {
-			// Do not fabricate a GOOD event for a failed field. The v0 pilot
-			// logs this via the read error; decide future BAD semantics separately.
-			return nil, fmt.Errorf("tag %s returned %s", tag.Name, code.String())
+			readings = append(readings, contract.Reading{
+				Name: tag.Name, Address: tag.Address, DataType: tag.JavaDataType, Quality: contract.QualityBad,
+			})
+			continue
 		}
-		dtype, value := decodeValue(response.GetValue(tag.Name))
+		plcValue := response.GetValue(tag.Name)
+		dtype, value := decodeValue(plcValue)
 		if tag.JavaDataType != "" {
 			dtype = tag.JavaDataType
 		}
-		readings = append(readings, contract.Reading{Name: tag.Name, Address: tag.Address, DataType: dtype, Value: value})
+		readings = append(readings, contract.Reading{
+			Name: tag.Name, Address: tag.Address, DataType: dtype, Value: value, PLCValue: plcValue,
+		})
 	}
 	return readings, nil
 }

@@ -7,6 +7,8 @@
   "vectorFallbackURL": "http://vector-fallback.industrial.svc.cluster.local:8080/",
   "httpListen": ":8081",
   "pendingCycles": 256,
+  "changeDetection": {"enabled": true},
+  "heartbeat": {"enabled": false, "interval": "5s"},
   "tags": [
     {"name": "temperature", "address": "%DB90.DBW0:INT", "javaDataType": "Integer"},
     {"name": "pressure", "address": "%DB90.DBW2:INT", "javaDataType": "Integer"},

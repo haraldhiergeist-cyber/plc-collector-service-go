@@ -41,7 +41,18 @@ func (s *Sender) Send(ctx context.Context, events []contract.Event) error {
 		data.Write(b)
 		data.WriteByte('\n')
 	}
-	body := data.Bytes()
+	return s.send(ctx, data.Bytes())
+}
+
+func (s *Sender) SendHeartbeat(ctx context.Context, heartbeat contract.Heartbeat) error {
+	body, err := json.Marshal(heartbeat)
+	if err != nil {
+		return err
+	}
+	return s.send(ctx, append(body, '\n'))
+}
+
+func (s *Sender) send(ctx context.Context, body []byte) error {
 	firstErr := s.post(ctx, s.Primary, body)
 	if firstErr == nil {
 		return nil

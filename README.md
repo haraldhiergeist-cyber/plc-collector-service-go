@@ -79,13 +79,45 @@ PLC ──PLC4Go──> collector pod ──HTTP NDJSON batch──> Vector node
                                                        └─ plc-query-service → Redis/REST/WebSocket/UI
 ```
 
-The collector has a bounded in-memory queue (`pendingCycles`) between polling and sending.
-Read/publish failures are logged. Primary Vector is used first, fallback Vector is attempted
-only on primary error, and a failed batch is retried with backoff. An ambiguous HTTP outcome
-may cause duplicate Kafka events (at-least-once). A prolonged outage can fill the queue:
-newly sampled cycles are then dropped and logged, rather than blocking SPS reads.
-A collector or node crash can lose in-flight queued events. This is intentional for the first
-prototype; it is *not* an exactly-once/historian system.
+### Change detection and buffering
+
+The collector keeps polling at the configured `pollInterval` (100 ms in the example).
+The first valid reading of each tag is published. Later samples trigger an event when the
+native PLC4Go type, value, or quality changes. A tag read failure after initialization emits
+`BAD` with `valueAsString: null`. A failed PLC request applies this transition to all
+initialized tags. A valid reading on recovery emits another event, even if its value matches
+the last good reading.
+
+`pendingCycles` is the number of waiting poll batches (default 256). Each batch contains all
+events selected in one poll, and one more batch can be in flight. The sender retries that
+batch with backoff using primary and fallback Vector endpoints. Polling continues while HTTP
+is blocked. If the queue fills, the collector drops the incoming batch and logs cumulative
+`queue_overflows_total` and `dropped_events_total` counts when new events are lost. Later polls
+resynchronize affected tags from fresh readings once capacity returns. An unchanged retry
+of a resynchronization does not count as another lost change.
+
+The queue lives in RAM. Prolonged outages can lose intermediate changes, and a process or node
+restart can lose queued and in-flight events. An ambiguous HTTP outcome can result in duplicates.
+
+### Configuration
+
+| Option | Default | Behavior |
+| --- | --- | --- |
+| `changeDetection.enabled` | `true` | Set to `false` to send valid readings every poll. Repeated `BAD` samples still emit only on a quality transition or during resynchronization. |
+| `changeDetection.deadband` | `0` | A positive value suppresses finite `REAL` and `LREAL` differences up to and including that threshold, in the tag's native units. The reference is the latest queued or acknowledged state, so small steps can accumulate. Type and quality changes still emit. Consecutive NaNs compare equal. Deadband is inactive when change detection is disabled. |
+| `heartbeat.enabled` | `false` | Set to `true` where Vector routing supports heartbeat events. The bundled Vector configuration sends every line to the readings topic. |
+| `heartbeat.interval` | `5s` | Positive Go duration. Controls heartbeat generation while enabled. |
+
+Heartbeats start after one interval, carry a new instance ID on each start, and have increasing
+sequence numbers beginning at 1. `plcConnected` reflects the last completed PLC request. A
+request that returns per-tag errors still confirms connectivity. `lastSuccessfulPoll` is the
+time of the last request that returned a response, or JSON `null` before the first response.
+
+The heartbeat uses the same Vector endpoint through a separate HTTP send loop with one pending
+slot. A newer heartbeat replaces an older pending heartbeat during a slow send. HTTP failures
+are logged, and the next tick provides a fresh heartbeat. Receivers can observe sequence gaps.
+
+### Health endpoints
 
 | Endpoint | Response |
 | --- | --- |

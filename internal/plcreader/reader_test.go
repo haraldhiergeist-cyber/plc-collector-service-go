@@ -177,7 +177,11 @@ func TestReaderMapsS7TagsToJSON(t *testing.T) {
 	if len(readings) != len(want) {
 		t.Fatalf("read %d tags, want %d", len(readings), len(want))
 	}
+	wantTypes := []values.PlcValueType{values.INT, values.BOOL, values.REAL}
 	for i, reading := range readings {
+		if reading.PLCValue == nil || reading.PLCValue.GetPlcValueType() != wantTypes[i] {
+			t.Errorf("tag %s native value = %v, want type %v", reading.Name, reading.PLCValue, wantTypes[i])
+		}
 		encoded, err := json.Marshal(contract.FromReading("s7-test", reading, time.Time{}))
 		if err != nil {
 			t.Fatal(err)
@@ -191,6 +195,37 @@ func TestReaderMapsS7TagsToJSON(t *testing.T) {
 				t.Errorf("event %d %s = %q, want %q", i, field, got[field], value)
 			}
 		}
+	}
+}
+
+func TestReaderKeepsGoodTagsWhenOneTagFails(t *testing.T) {
+	tags := []config.Tag{
+		{Name: "missing", Address: "%DB90.DBW0:INT", JavaDataType: "Short"},
+		{Name: "enabled", Address: "%DB90.DBX2.0:BOOL"},
+	}
+	response := spimodel.NewDefaultPlcReadResponse(nil, map[string]model.PlcResponseCode{
+		"missing": model.PlcResponseCode_NOT_FOUND,
+		"enabled": model.PlcResponseCode_OK,
+	}, map[string]values.PlcValue{
+		"missing": spivalues.NewPlcINT(42),
+		"enabled": spivalues.NewPlcBOOL(true),
+	})
+	results := make(chan model.PlcReadRequestResult, 1)
+	results <- spimodel.NewDefaultPlcReadRequestResult(nil, response, nil)
+	connection := &testConnection{results: results, addresses: make(map[string]string)}
+	reader := &Reader{connection: connection}
+
+	readings, err := reader.Read(t.Context(), tags)
+	if err != nil || len(readings) != 2 {
+		t.Fatalf("Read = %v, %v", readings, err)
+	}
+	bad, good := readings[0], readings[1]
+	if bad.Name != "missing" || bad.Quality != contract.QualityBad || bad.DataType != "Short" ||
+		bad.Value != nil || bad.PLCValue != nil {
+		t.Errorf("failed tag produced a reading with value: %+v", bad)
+	}
+	if good.Name != "enabled" || good.Value == nil || *good.Value != "true" {
+		t.Errorf("valid tag was not read: %+v", good)
 	}
 }
 

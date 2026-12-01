@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/url"
 	"os"
 	"strings"
@@ -18,15 +19,27 @@ type Tag struct {
 }
 
 type Config struct {
-	Source            string `json:"source"`
-	ConnectionString  string `json:"connectionString"`
-	PollInterval      string `json:"pollInterval"`
-	ReadTimeout       string `json:"readTimeout"`
-	VectorURL         string `json:"vectorURL"`
-	VectorFallbackURL string `json:"vectorFallbackURL,omitempty"`
-	HTTPListen        string `json:"httpListen"`
-	PendingCycles     int    `json:"pendingCycles"`
-	Tags              []Tag  `json:"tags"`
+	Source            string          `json:"source"`
+	ConnectionString  string          `json:"connectionString"`
+	PollInterval      string          `json:"pollInterval"`
+	ReadTimeout       string          `json:"readTimeout"`
+	VectorURL         string          `json:"vectorURL"`
+	VectorFallbackURL string          `json:"vectorFallbackURL,omitempty"`
+	HTTPListen        string          `json:"httpListen"`
+	PendingCycles     int             `json:"pendingCycles"`
+	Tags              []Tag           `json:"tags"`
+	ChangeDetection   ChangeDetection `json:"changeDetection"`
+	Heartbeat         Heartbeat       `json:"heartbeat"`
+}
+
+type ChangeDetection struct {
+	Enabled  bool    `json:"enabled"`
+	Deadband float64 `json:"deadband,omitempty"`
+}
+
+type Heartbeat struct {
+	Enabled  bool   `json:"enabled"`
+	Interval string `json:"interval"`
 }
 
 func Load(path string) (Config, error) {
@@ -35,7 +48,7 @@ func Load(path string) (Config, error) {
 		return Config{}, err
 	}
 	defer f.Close()
-	var c Config
+	c := Config{ChangeDetection: ChangeDetection{Enabled: true}}
 	d := json.NewDecoder(f)
 	d.DisallowUnknownFields()
 	if err := d.Decode(&c); err != nil {
@@ -59,6 +72,9 @@ func Load(path string) (Config, error) {
 	}
 	if c.PendingCycles == 0 {
 		c.PendingCycles = 256
+	}
+	if c.Heartbeat.Interval == "" {
+		c.Heartbeat.Interval = "5s"
 	}
 	return c, c.Validate()
 }
@@ -89,6 +105,12 @@ func (c Config) Validate() error {
 	}
 	if c.PendingCycles < 1 || c.PendingCycles > 100000 {
 		return errors.New("pendingCycles must be between 1 and 100000")
+	}
+	if deadband := c.ChangeDetection.Deadband; deadband < 0 || math.IsNaN(deadband) || math.IsInf(deadband, 0) {
+		return errors.New("changeDetection.deadband must be finite and non-negative")
+	}
+	if c.HeartbeatDuration() <= 0 {
+		return errors.New("heartbeat.interval must be a positive duration")
 	}
 	if err := validateHTTP(c.VectorURL); err != nil {
 		return fmt.Errorf("vectorURL: %w", err)
@@ -127,3 +149,11 @@ func validateHTTP(v string) error {
 
 func (c Config) PollDuration() time.Duration { d, _ := time.ParseDuration(c.PollInterval); return d }
 func (c Config) ReadDuration() time.Duration { d, _ := time.ParseDuration(c.ReadTimeout); return d }
+
+func (c Config) HeartbeatDuration() time.Duration {
+	if c.Heartbeat.Interval == "" {
+		return 5 * time.Second
+	}
+	d, _ := time.ParseDuration(c.Heartbeat.Interval)
+	return d
+}
