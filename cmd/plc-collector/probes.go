@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"sync/atomic"
 
-	"github.com/haraldhiergeist-cyber/plc-collector-go/internal/plcreader"
+	"github.com/haraldhiergeist-cyber/plc-collector-service-go/internal/plcreader"
 )
 
 type probeServer struct {

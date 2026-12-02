@@ -1,4 +1,4 @@
-module github.com/haraldhiergeist-cyber/plc-collector-go
+module github.com/haraldhiergeist-cyber/plc-collector-service-go
 
 go 1.27
 

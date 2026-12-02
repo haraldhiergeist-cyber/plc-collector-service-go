@@ -17,8 +17,8 @@ import (
 
 	"github.com/apache/plc4x/plc4go/pkg/api/values"
 	spivalues "github.com/apache/plc4x/plc4go/spi/values"
-	"github.com/haraldhiergeist-cyber/plc-collector-go/internal/config"
-	"github.com/haraldhiergeist-cyber/plc-collector-go/internal/contract"
+	"github.com/haraldhiergeist-cyber/plc-collector-service-go/internal/config"
+	"github.com/haraldhiergeist-cyber/plc-collector-service-go/internal/contract"
 )
 
 type fakeReader struct{}

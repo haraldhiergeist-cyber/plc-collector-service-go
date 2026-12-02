@@ -12,10 +12,10 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/haraldhiergeist-cyber/plc-collector-go/internal/config"
-	"github.com/haraldhiergeist-cyber/plc-collector-go/internal/plcreader"
-	"github.com/haraldhiergeist-cyber/plc-collector-go/internal/transport"
-	"github.com/haraldhiergeist-cyber/plc-collector-go/internal/worker"
+	"github.com/haraldhiergeist-cyber/plc-collector-service-go/internal/config"
+	"github.com/haraldhiergeist-cyber/plc-collector-service-go/internal/plcreader"
+	"github.com/haraldhiergeist-cyber/plc-collector-service-go/internal/transport"
+	"github.com/haraldhiergeist-cyber/plc-collector-service-go/internal/worker"
 )
 
 func main() {

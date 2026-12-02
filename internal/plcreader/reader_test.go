@@ -15,8 +15,8 @@ import (
 	spimodel "github.com/apache/plc4x/plc4go/spi/model"
 	spivalues "github.com/apache/plc4x/plc4go/spi/values"
 
-	"github.com/haraldhiergeist-cyber/plc-collector-go/internal/config"
-	"github.com/haraldhiergeist-cyber/plc-collector-go/internal/contract"
+	"github.com/haraldhiergeist-cyber/plc-collector-service-go/internal/config"
+	"github.com/haraldhiergeist-cyber/plc-collector-service-go/internal/contract"
 )
 
 type testManager struct {
