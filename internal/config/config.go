@@ -19,6 +19,7 @@ type Tag struct {
 }
 
 type Config struct {
+	Active            bool            `json:"active"`
 	Source            string          `json:"source"`
 	ConnectionString  string          `json:"connectionString"`
 	PollInterval      string          `json:"pollInterval"`
@@ -48,7 +49,7 @@ func Load(path string) (Config, error) {
 		return Config{}, err
 	}
 	defer f.Close()
-	c := Config{ChangeDetection: ChangeDetection{Enabled: true}}
+	c := Config{Active: true, ChangeDetection: ChangeDetection{Enabled: true}}
 	d := json.NewDecoder(f)
 	d.DisallowUnknownFields()
 	if err := d.Decode(&c); err != nil {
