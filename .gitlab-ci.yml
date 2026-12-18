@@ -25,6 +25,12 @@ go-test:
     KUBERNETES_MEMORY_LIMIT: "8Gi"
     GOGC: "25"
     GOMEMLIMIT: "6GiB"
+  cache:
+    key: "go-1.27-build-v1"
+    paths:
+      - .cache/gomod/
+      - .cache/gobuild/
+    policy: pull-push
   script:
     - go mod download
     - go test ./...
