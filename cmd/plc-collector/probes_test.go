@@ -10,10 +10,10 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/haraldhiergeist-cyber/plc-collector-go/internal/config"
-	"github.com/haraldhiergeist-cyber/plc-collector-go/internal/contract"
-	"github.com/haraldhiergeist-cyber/plc-collector-go/internal/plcreader"
-	"github.com/haraldhiergeist-cyber/plc-collector-go/internal/worker"
+	"github.com/haraldhiergeist-cyber/plc-collector-service-go/internal/config"
+	"github.com/haraldhiergeist-cyber/plc-collector-service-go/internal/contract"
+	"github.com/haraldhiergeist-cyber/plc-collector-service-go/internal/plcreader"
+	"github.com/haraldhiergeist-cyber/plc-collector-service-go/internal/worker"
 )
 
 func TestProbes(t *testing.T) {

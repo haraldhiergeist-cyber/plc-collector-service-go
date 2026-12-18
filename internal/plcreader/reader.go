@@ -14,8 +14,8 @@ import (
 	"github.com/apache/plc4x/plc4go/pkg/api/model"
 	"github.com/apache/plc4x/plc4go/pkg/api/values"
 
-	"github.com/haraldhiergeist-cyber/plc-collector-go/internal/config"
-	"github.com/haraldhiergeist-cyber/plc-collector-go/internal/contract"
+	"github.com/haraldhiergeist-cyber/plc-collector-service-go/internal/config"
+	"github.com/haraldhiergeist-cyber/plc-collector-service-go/internal/contract"
 )
 
 // Reader keeps one long-lived connection to one PLC and reconnects after errors.
@@ -40,6 +40,7 @@ const (
 	Connecting   ConnectionState = "CONNECTING"
 	Connected    ConnectionState = "CONNECTED"
 	Disconnected ConnectionState = "DISCONNECTED"
+	Disabled     ConnectionState = "DISABLED"
 )
 
 type ConnectionStatus struct {

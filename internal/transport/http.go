@@ -9,7 +9,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/haraldhiergeist-cyber/plc-collector-go/internal/contract"
+	"github.com/haraldhiergeist-cyber/plc-collector-service-go/internal/contract"
 )
 
 // Sender emits one HTTP request per poll cycle, with one JSON event per line.

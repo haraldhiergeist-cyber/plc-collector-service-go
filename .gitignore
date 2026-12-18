@@ -5,3 +5,4 @@ bin/
 *.exe
 *.log
 coverage.out
+*.local.json

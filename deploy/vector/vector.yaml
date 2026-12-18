@@ -1,11 +1,9 @@
-# Data-plane prototype: bytes in -> one Kafka record per JSON line, unchanged.
-# Each collector POSTs a newline-separated batch. Kafka receives one record PER tag.
-# Vector HTTP sources will augment their internal event with metadata,
-# but raw_message encodes ONLY the original raw body/message.
+# Reference Vector gateway for newline-delimited JSON from the PLC collector.
+# Mount persistent storage at /var/lib/vector for the readings sink's disk buffer.
 data_dir: /var/lib/vector
 
 sources:
-  plc_input:
+  plc_collector:
     type: http_server
     address: "0.0.0.0:8080"
     method: POST
@@ -14,19 +12,45 @@ sources:
     framing:
       method: newline_delimited
     decoding:
-      codec: bytes
+      codec: json
+
+transforms:
+  plc_route:
+    type: route
+    inputs: [plc_collector]
+    route:
+      heartbeat: '.eventType == "heartbeat"'
+      readings: '!exists(.eventType) && exists(.tagName) && exists(.address)'
 
 sinks:
   kafka_readings:
     type: kafka
-    inputs: [plc_input]
+    inputs: [plc_route.readings]
     bootstrap_servers: "${KAFKA_BOOTSTRAP_SERVERS}"
-    topic: "plc.raw.readings"
+    topic: plc.raw.readings
     encoding:
-      codec: raw_message
+      codec: json
+      only_fields: [source, tagName, address, dataType, valueAsString, timestamp, quality]
     acknowledgements:
       enabled: true
     buffer:
       type: disk
       max_size: 536870912
       when_full: block
+
+  kafka_heartbeat:
+    type: kafka
+    inputs: [plc_route.heartbeat]
+    bootstrap_servers: "${KAFKA_BOOTSTRAP_SERVERS}"
+    topic: plc.collector.heartbeat
+    encoding:
+      codec: json
+      only_fields: [eventType, source, instanceId, sequence, timestamp, plcConnected, lastSuccessfulPoll]
+    acknowledgements:
+      enabled: true
+
+  unknown_events:
+    type: console
+    inputs: [plc_route._unmatched]
+    encoding:
+      codec: json

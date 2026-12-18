@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/haraldhiergeist-cyber/plc-collector-go/internal/contract"
+	"github.com/haraldhiergeist-cyber/plc-collector-service-go/internal/contract"
 )
 
 func TestOneJSONLinePerTag(t *testing.T) {
