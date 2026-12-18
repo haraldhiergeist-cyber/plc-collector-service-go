@@ -40,6 +40,7 @@ const (
 	Connecting   ConnectionState = "CONNECTING"
 	Connected    ConnectionState = "CONNECTED"
 	Disconnected ConnectionState = "DISCONNECTED"
+	Disabled     ConnectionState = "DISABLED"
 )
 
 type ConnectionStatus struct {
