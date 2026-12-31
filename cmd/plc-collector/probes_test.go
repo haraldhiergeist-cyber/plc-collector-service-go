@@ -18,7 +18,7 @@ import (
 
 func TestProbes(t *testing.T) {
 	status := plcreader.ConnectionStatus{State: plcreader.Connecting}
-	probes := newProbeServer(func() plcreader.ConnectionStatus { return status })
+	probes := newProbeServer(func() runtimeSnapshot { return runtimeSnapshot{ConnectionStatus: status, active: true} })
 	handler := probes.handler()
 	checkCode(t, handler, "/healthz", http.StatusOK)
 	checkCode(t, handler, "/readyz", http.StatusServiceUnavailable)
@@ -63,8 +63,8 @@ func TestWorkerReadyBeforeFirstPLCRead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	probes := newProbeServer(func() plcreader.ConnectionStatus {
-		return plcreader.ConnectionStatus{State: plcreader.Disconnected, LastError: "connection refused"}
+	probes := newProbeServer(func() runtimeSnapshot {
+		return runtimeSnapshot{active: true, ConnectionStatus: plcreader.ConnectionStatus{State: plcreader.Disconnected, LastError: "connection refused"}}
 	})
 	handler := probes.handler()
 	checkCode(t, handler, "/readyz", http.StatusServiceUnavailable)

@@ -18,21 +18,30 @@ const configCheckInterval = 2 * time.Second
 // collectorRuntime owns the current PLC session. The HTTP server is deliberately
 // outside this lifecycle, so health/status remain available while inactive.
 type collectorRuntime struct {
-	mu     sync.RWMutex
-	active bool
-	reader *plcreader.Reader
+	mu          sync.RWMutex
+	active      bool
+	reader      *plcreader.Reader
+	lastSuccess time.Time
 }
 
-func (r *collectorRuntime) status() plcreader.ConnectionStatus {
+type runtimeSnapshot struct {
+	plcreader.ConnectionStatus
+	active      bool
+	lastSuccess time.Time
+}
+
+func (r *collectorRuntime) status() runtimeSnapshot {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	if !r.active {
-		return plcreader.ConnectionStatus{State: plcreader.Disabled, Connected: false}
+	s := runtimeSnapshot{active: r.active, lastSuccess: r.lastSuccess}
+	// Between sessions /status remains DISABLED even if the new
+	// configuration already requests an active connection.
+	if !r.active || r.reader == nil {
+		s.State = plcreader.Disabled
+	} else {
+		s.ConnectionStatus = r.reader.Status()
 	}
-	if r.reader == nil {
-		return plcreader.ConnectionStatus{State: plcreader.Connecting}
-	}
-	return r.reader.Status()
+	return s
 }
 
 func (r *collectorRuntime) setSession(active bool, reader *plcreader.Reader) {
@@ -40,6 +49,16 @@ func (r *collectorRuntime) setSession(active bool, reader *plcreader.Reader) {
 	defer r.mu.Unlock()
 	r.active = active
 	r.reader = reader
+	r.lastSuccess = time.Time{}
+}
+
+func (r *collectorRuntime) recordSuccess(reader *plcreader.Reader, at time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	// A poll may finish while its session is being retired.
+	if r.reader == reader && r.active {
+		r.lastSuccess = at
+	}
 }
 
 type runningSession struct {
@@ -81,6 +100,12 @@ func runCollector(ctx context.Context, path string, initial config.Config, state
 			w := worker.Worker{
 				Config: cfg, Reader: reader, Publisher: sender, Log: log,
 				OnReady: probes.markReady,
+				OnPoll: func(at time.Time, duration time.Duration, success bool) {
+					probes.metrics.observe(duration, success)
+					if success {
+						state.recordSuccess(reader, at)
+					}
+				},
 			}
 			w.Run(sessionCtx)
 		}()
@@ -117,7 +142,7 @@ func runCollector(ctx context.Context, path string, initial config.Config, state
 			}
 			// A fresh worker generation prevents stale tags, queues, and HTTP
 			// sends from being mixed with the new PLC configuration.
-			state.setSession(false, nil)
+			state.setSession(next.Active, nil)
 			session.stop(log)
 			current = next
 			log.Info("collector configuration reloaded", "active", current.Active, "tags", len(current.Tags))

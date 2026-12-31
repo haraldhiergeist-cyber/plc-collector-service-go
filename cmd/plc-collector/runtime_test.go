@@ -113,6 +113,7 @@ func TestInactiveHotReloadKeepsHTTPReadyAndReloadsTags(t *testing.T) {
 	checkHTTP("/healthz")
 	checkHTTP("/readyz")
 	checkHTTP("/status")
+	checkMetrics(t, probes.handler(), plcreader.Disabled, 0)
 
 	write(makeConfig(twoTags))
 	waitFor("reload with two tags", func() bool {
@@ -133,6 +134,7 @@ func TestInactiveHotReloadKeepsHTTPReadyAndReloadsTags(t *testing.T) {
 
 	write(makeConfig(threeTags))
 	waitFor("valid reload after invalid file", func() bool { return logs.contains("tags=3") })
+	checkMetrics(t, probes.handler(), plcreader.Disabled, 0)
 	checkHTTP("/healthz")
 	checkHTTP("/readyz")
 }

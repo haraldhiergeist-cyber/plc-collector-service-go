@@ -55,7 +55,7 @@ func main() {
 
 	// Runtime verwaltet die interne SPS-Verbindung.
 	// Der Status-Endpunkt verwendet immer den aktuellen Zustand.
-	runtime := &collectorRuntime{}
+	runtime := &collectorRuntime{active: cfg.Active}
 	probes := newProbeServer(runtime.status)
 
 	httpSrv := &http.Server{

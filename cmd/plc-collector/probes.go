@@ -5,16 +5,17 @@ import (
 	"net/http"
 	"sync/atomic"
 
-	"github.com/haraldhiergeist-cyber/plc-collector-service-go/internal/plcreader"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
 type probeServer struct {
-	ready  atomic.Bool
-	status func() plcreader.ConnectionStatus
+	ready   atomic.Bool
+	status  func() runtimeSnapshot
+	metrics *collectorMetrics
 }
 
-func newProbeServer(status func() plcreader.ConnectionStatus) *probeServer {
-	return &probeServer{status: status}
+func newProbeServer(status func() runtimeSnapshot) *probeServer {
+	return &probeServer{status: status, metrics: newCollectorMetrics(status)}
 }
 
 func (p *probeServer) markReady() {
@@ -23,6 +24,7 @@ func (p *probeServer) markReady() {
 
 func (p *probeServer) handler() http.Handler {
 	mux := http.NewServeMux()
+	mux.Handle("/metrics", promhttp.HandlerFor(p.metrics.registry, promhttp.HandlerOpts{}))
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("ok\n"))
 	})
@@ -35,7 +37,7 @@ func (p *probeServer) handler() http.Handler {
 	})
 	mux.HandleFunc("/status", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(p.status())
+		_ = json.NewEncoder(w).Encode(p.status().ConnectionStatus)
 	})
 	return mux
 }

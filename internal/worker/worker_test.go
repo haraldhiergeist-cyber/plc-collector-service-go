@@ -105,6 +105,41 @@ func testWorkerConfig() config.Config {
 	}
 }
 
+func TestPollObservation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var reads, observations int
+		w := Worker{
+			Config: testWorkerConfig(), Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+			Publisher: publisherFuncs{readings: func(context.Context, []contract.Event) error { return nil }},
+			Reader: readFunc(func(ctx context.Context, _ []config.Tag) ([]contract.Reading, error) {
+				reads++
+				time.Sleep(10 * time.Millisecond)
+				switch reads {
+				case 1:
+					return nil, nil
+				case 2:
+					return nil, errors.New("PLC offline")
+				default:
+					<-ctx.Done()
+					return nil, ctx.Err()
+				}
+			}),
+			OnPoll: func(at time.Time, duration time.Duration, success bool) {
+				observations++
+				if !at.Equal(time.Now()) || duration != 10*time.Millisecond || success != (observations == 1) {
+					t.Errorf("poll %d: at=%v duration=%v success=%v", observations, at, duration, success)
+				}
+			},
+		}
+		stop := startWorker(t, w)
+		time.Sleep(250 * time.Millisecond)
+		stop()
+		if reads != 3 || observations != 2 {
+			t.Fatalf("got %d reads and %d observations, want two completed polls and one cancellation", reads, observations)
+		}
+	})
+}
+
 func TestWorkerPublishesChangesAndQuality(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		cfg := testWorkerConfig()

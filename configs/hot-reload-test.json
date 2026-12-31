@@ -1,0 +1,18 @@
+{
+  "active": false,
+  "source": "hot-reload-test",
+  "connectionString": "s7://192.0.2.10?controller-type=S7_300",
+  "pollInterval": "1s",
+  "readTimeout": "2s",
+  "vectorURL": "http://localhost:8080/",
+  "tags": [
+  {
+    "name": "temperature",
+    "address": "%DB90.DBW0:INT"
+  },
+  {
+    "name": "pressure",
+    "address": "%DB90.DBW2:INT"
+  }
+]
+}

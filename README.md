@@ -12,7 +12,7 @@ A lightweight, configurable industrial PLC data collector written in Go and buil
 - Optional deadband for `REAL`/`LREAL` values.
 - Independent, configurable **heartbeat** (default interval: 5 seconds when enabled), including connection status, instance ID, sequence, and last successful poll.
 - Non-blocking polling relative to the HTTP publisher, retries with backoff, optional fallback endpoint, and resynchronization following queue overflow.
-- HTTP health, readiness, and PLC connection status endpoints.
+- HTTP health, readiness, PLC connection status and Prometheus metrics endpoints.
 - Container build and unit tests.
 
 ## Architecture
@@ -159,9 +159,26 @@ Polling is isolated from HTTP publishing by a bounded in-memory queue. `pendingC
 | --- | --- |
 | `GET /healthz` | Process liveness: HTTP 200 while the server is running. |
 | `GET /readyz` | Initialization readiness: HTTP 200 once worker setup is complete. |
-| `GET /status` | JSON snapshot with PLC connection state (`CONNECTING`, `CONNECTED`, `DISCONNECTED`) and most recent error. |
+| `GET /status` | JSON snapshot with PLC connection state (`CONNECTING`, `CONNECTED`, `DISCONNECTED`, `DISABLED`) and most recent error. |
+| `GET /metrics` | Prometheus metrics for the PLC connection and polling. |
 
 Readiness and liveness are **not** equivalent to a successful PLC poll or a Kafka write. Use `/status` and downstream heartbeat checks for those concerns.
+
+## Prometheus monitoring
+
+Scrape `http://localhost:8081/metrics` on the existing HTTP server (configured by `httpListen`). Scrapes read in-memory data and remain available while the PLC is unreachable or disabled. They never initiate a PLC connection.
+
+| Metric | Type | Meaning |
+| --- | --- | --- |
+| `plc_collector_connection_state{state="…"}` | Gauge | Exactly one of `CONNECTING`, `CONNECTED`, `DISCONNECTED` and `DISABLED` is 1. The other three are 0. Uses the same snapshot as `/status`. |
+| `plc_collector_desired_active` | Gauge | 1 when the accepted configuration enables polling, 0 when disabled. |
+| `plc_collector_last_successful_poll_timestamp_seconds` | Gauge | Unix time in seconds of the latest successful read in this session. Zero before the first success, after session replacement and while disabled. |
+| `plc_collector_poll_errors_total` | Counter | Failed reads since process start, including connection failures and read timeouts. |
+| `plc_collector_poll_duration_seconds` | Histogram | Time spent polling in seconds, including connection setup and failed reads. Excludes publishing. |
+
+During a hot reload, the connection can briefly report `DISABLED` while the old session closes. The desired activity gauge already reflects the accepted configuration.
+
+A successful poll means the reader returned no error, even if individual tags have bad quality. A failed poll leaves the last success timestamp unchanged. The counter and histogram survive hot reloads. Reads interrupted by session cancellation are excluded. Labels contain only the fixed connection states and histogram bucket boundaries.
 
 ## Testing and building
 

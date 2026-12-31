@@ -29,6 +29,7 @@ type Worker struct {
 	Publisher Publisher
 	Log       *slog.Logger
 	OnReady   func()
+	OnPoll    func(finished time.Time, duration time.Duration, success bool)
 }
 
 func (w Worker) Run(ctx context.Context) {
@@ -48,13 +49,18 @@ func (w Worker) Run(ctx context.Context) {
 	var overflows, droppedEvents uint64
 
 	poll := func() {
+		start := time.Now()
 		readCtx, cancel := context.WithTimeout(ctx, w.Config.ReadDuration())
 		readings, err := w.Reader.Read(readCtx, w.Config.Tags)
 		cancel()
 		if ctx.Err() != nil {
 			return
 		}
-		at := time.Now().UTC()
+		finished := time.Now()
+		at := finished.UTC()
+		if w.OnPoll != nil {
+			w.OnPoll(at, finished.Sub(start), err == nil)
+		}
 		if err != nil {
 			w.Log.Warn("PLC read failed", "error", err)
 			readings = make([]contract.Reading, 0, len(w.Config.Tags))
